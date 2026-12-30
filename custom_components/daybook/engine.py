@@ -13,7 +13,7 @@ from PIL import Image
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event as HAEvent, HomeAssistant, callback
 from homeassistant.helpers.event import (
-    async_track_state_change_event, async_track_time_change, async_track_time_interval,
+    async_call_later, async_track_state_change_event, async_track_time_change, async_track_time_interval,
 )
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -24,6 +24,10 @@ from .discovery import find_art_switch, find_daily_change_time, find_frame_of_mi
 from .schedule import Event, board_for, signature, window
 
 _LOGGER = logging.getLogger(__name__)
+
+# Frame of Mind updates its sensor before it uploads the painting (about 25 s), so wait this long
+# after a painting change before reading the TV and drawing over it.
+PAINTING_SETTLE = timedelta(seconds=60)
 
 # HA weather condition -> Meteocons (line) icon, day and night
 ICONS = {
@@ -59,6 +63,9 @@ class DaybookEngine:
         self._sig: tuple | None = None
         self._ours: str | None = None        # our content id on the TV
         self._art: str | None = None         # Frame of Mind's content id to go back to
+        self._art_for: str | None = None     # the artwork_id that content id belongs to
+        self._settle_until: datetime | None = None
+        self._settle_unsub: Callable | None = None
         self._lock = asyncio.Lock()
         self._unsubs: list[Callable] = []
         self._listeners: list[Callable] = []
@@ -73,7 +80,7 @@ class DaybookEngine:
 
     async def async_start(self) -> None:
         saved = await self._store.async_load() or {}
-        self._ours, self._art = saved.get("ours"), saved.get("art")
+        self._ours, self._art, self._art_for = saved.get("ours"), saved.get("art"), saved.get("art_for")
         watch = [e for e in [self.fom, self.tv, self.art_switch, *self.opts[CONF_CALENDARS]] if e]
         self._unsubs += [
             async_track_time_interval(self.hass, self._refresh_cb, timedelta(minutes=EVENTS_REFRESH_MINUTES)),
@@ -84,6 +91,9 @@ class DaybookEngine:
         self.hass.async_create_task(self.async_update(force=True))
 
     async def async_stop(self) -> None:
+        if self._settle_unsub:
+            self._settle_unsub()
+            self._settle_unsub = None
         for u in self._unsubs:
             u()
         self._unsubs.clear()
@@ -98,7 +108,7 @@ class DaybookEngine:
             cb()
 
     async def _save(self) -> None:
-        await self._store.async_save({"ours": self._ours, "art": self._art})
+        await self._store.async_save({"ours": self._ours, "art": self._art, "art_for": self._art_for})
 
     # ---------- triggers ----------
 
@@ -113,9 +123,31 @@ class DaybookEngine:
 
     async def _state_cb(self, event: HAEvent) -> None:
         eid = event.data["entity_id"]
+        if eid == self.fom:
+            old, new = event.data.get("old_state"), event.data.get("new_state")
+            if old and new and old.attributes.get("artwork_id") == new.attributes.get("artwork_id"):
+                return  # same painting, only other attributes changed
+            self._settle()
+            return
         if eid in self.opts[CONF_CALENDARS]:
             await self.async_refresh_data()
-        await self.async_update(force=eid == self.fom)
+        await self.async_update()
+
+    @callback
+    def _settle(self) -> None:
+        """A new painting: let Frame of Mind finish putting it on the TV, then draw over it."""
+        self._settle_until = dt_util.now() + PAINTING_SETTLE
+        if self._settle_unsub:
+            self._settle_unsub()
+
+        async def _go(_now) -> None:
+            self._settle_unsub = None
+            self._settle_until = None
+            await self.async_update(force=True)
+
+        self._settle_unsub = async_call_later(self.hass, PAINTING_SETTLE.total_seconds() + 2, _go)
+        self.status = "waiting_for_painting"
+        self._notify()
 
     async def async_set_enabled(self, on: bool) -> None:
         self.enabled = on
@@ -198,14 +230,28 @@ class DaybookEngine:
             return bool(sw and sw.state == "on")
         return True
 
+    async def _restore_painting(self) -> None:
+        """Put Frame of Mind's painting back on screen."""
+        fom = self.hass.states.get(self.fom) if self.fom else None
+        art_id = fom.attributes.get("artwork_id") if fom else None
+        if self._art and self._art_for and self._art_for == art_id:
+            try:
+                await self._tv("art_select_image", {"content_id": self._art, "show": True, "wake": False})
+                return
+            except Exception as err:
+                _LOGGER.debug("Daybook could not reselect %s: %s", self._art, err)
+        if art_id:  # we don't know (or lost) its content id: let Frame of Mind show it itself
+            await self.hass.services.async_call(
+                "frame_of_mind", "show", {"artwork_id": art_id}, blocking=True)
+
     async def _hide(self) -> None:
         if not self._ours:
             return
         if self._tv_showing_art():
             try:
                 cur = (await self._tv("art_get_current", {})).get("current", {}).get("content_id")
-                if cur == self._ours and self._art:
-                    await self._tv("art_select_image", {"content_id": self._art, "show": True, "wake": False})
+                if cur == self._ours:
+                    await self._restore_painting()
                 await self._tv("art_delete", {"content_id": self._ours})
             except Exception as err:
                 _LOGGER.warning("Daybook could not remove its image: %s", err)
@@ -237,6 +283,9 @@ class DaybookEngine:
         if not self._tv_showing_art():
             self.status = "tv_off"
             return
+        if self._settle_until and now < self._settle_until:
+            self.status = "waiting_for_painting"
+            return
 
         fom = self.hass.states.get(self.fom) if self.fom else None
         if not fom:
@@ -251,7 +300,7 @@ class DaybookEngine:
         # what's on screen now? if it isn't ours, that's the painting to go back to
         cur = (await self._tv("art_get_current", {})).get("current", {}).get("content_id")
         if cur and cur != self._ours:
-            self._art = cur
+            self._art, self._art_for = cur, fom.attributes.get("artwork_id")
         if sig == self._sig and cur == self._ours:
             self.status = "showing"
             return

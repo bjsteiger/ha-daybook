@@ -21,7 +21,9 @@
         }
       }
     },
-    "error": {"no_calendars": "Pick at least one calendar."},
+    "error": {
+      "no_calendars": "Pick at least one calendar."
+    },
     "abort": {
       "already_configured": "Daybook is already set up.",
       "no_tv": "No Samsung Frame found. Set up the Samsung TV Smart integration first.",
@@ -49,19 +51,55 @@
         }
       }
     },
-    "error": {"no_calendars": "Pick at least one calendar."}
+    "error": {
+      "no_calendars": "Pick at least one calendar."
+    }
   },
   "selector": {
-    "start_mode": {"options": {"before_first": "Before the first meeting", "fixed": "At a set time"}},
-    "end_mode": {"options": {"after_last": "After the last meeting", "fixed": "At a set time"}}
+    "start_mode": {
+      "options": {
+        "before_first": "Before the first meeting",
+        "fixed": "At a set time"
+      }
+    },
+    "end_mode": {
+      "options": {
+        "after_last": "After the last meeting",
+        "fixed": "At a set time"
+      }
+    }
   },
   "entity": {
-    "switch": {"show_agenda": {"name": "Show agenda"}},
-    "sensor": {"status": {"name": "Status", "state": {
-      "starting": "Starting", "showing": "Showing", "waiting": "Waiting for the first meeting",
-      "hidden": "Done for today", "off": "Turned off", "tv_off": "TV off", "no_painting": "No painting",
-      "error": "Error"}}},
-    "image": {"preview": {"name": "Preview"}},
-    "button": {"refresh": {"name": "Redraw now"}}
+    "switch": {
+      "show_agenda": {
+        "name": "Show agenda"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "starting": "Starting",
+          "showing": "Showing",
+          "waiting": "Waiting for the first meeting",
+          "hidden": "Done for today",
+          "off": "Turned off",
+          "tv_off": "TV off",
+          "no_painting": "No painting",
+          "error": "Error",
+          "waiting_for_painting": "Waiting for the new painting"
+        }
+      }
+    },
+    "image": {
+      "preview": {
+        "name": "Preview"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Redraw now"
+      }
+    }
   }
 }

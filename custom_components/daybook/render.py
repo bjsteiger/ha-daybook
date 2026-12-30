@@ -331,6 +331,10 @@ def render(painting: Image.Image, colors: list[str], board: Board) -> Result:
         if o.kind == "icon":
             icon = _icon(o.text)
             if icon is not None:
+                # one color, like the rest of the weather line: keep the icon's shape, use the soft text color
+                tinted = Image.new("RGBA", icon.size, fill[:3] + (0,))
+                tinted.putalpha(icon.getchannel("A"))
+                icon = tinted
                 # art is centred in its box with ~14% padding; line up its right edge and middle
                 box = round(ICON_BOX * S)
                 x = round(o.right - box * 0.86)

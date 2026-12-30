@@ -5,7 +5,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 
 from .entity import DaybookEntity
 
-STATES = ["starting", "showing", "waiting", "hidden", "off", "tv_off", "no_painting", "error"]
+STATES = ["starting", "showing", "waiting", "waiting_for_painting", "hidden", "off", "tv_off", "no_painting", "error"]
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
