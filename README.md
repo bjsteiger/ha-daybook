@@ -1,4 +1,4 @@
-# Daybook
+# Daybook for Frame of Mind
 
 Today's meetings, drawn over the painting on a Samsung **The Frame** in Art Mode.
 
@@ -13,7 +13,7 @@ Daybook takes the painting [Frame of Mind](https://github.com/fjwillemsen/ha_fra
 
 ## Install
 
-HACS → three dots → **Custom repositories** → add this repo as an *Integration* → install **Daybook** → restart → **Settings → Devices & services → Add integration → Daybook**.
+HACS → three dots → **Custom repositories** → add this repo as an *Integration* → install **Daybook for Frame of Mind** → restart → **Settings → Devices & services → Add integration → Daybook**.
 
 ## Settings
 

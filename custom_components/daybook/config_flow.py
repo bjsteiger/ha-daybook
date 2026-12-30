@@ -56,7 +56,7 @@ class DaybookConfigFlow(ConfigFlow, domain=DOMAIN):
             if not user_input.get(CONF_CALENDARS):
                 errors[CONF_CALENDARS] = "no_calendars"
             else:
-                return self.async_create_entry(title="Daybook", data={}, options=user_input)
+                return self.async_create_entry(title="Daybook for Frame of Mind", data={}, options=user_input)
         return self.async_show_form(step_id="user", data_schema=_schema(user_input or {}, False), errors=errors)
 
     @staticmethod

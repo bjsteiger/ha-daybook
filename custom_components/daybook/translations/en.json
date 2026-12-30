@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Daybook",
+        "title": "Daybook for Frame of Mind",
         "description": "Show today's meetings over the painting on your Frame.",
         "data": {
           "calendars": "Calendars",
@@ -33,7 +33,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "Daybook",
+        "title": "Daybook for Frame of Mind",
         "data": {
           "calendars": "Calendars",
           "start_mode": "Show the agenda",
