@@ -25,6 +25,16 @@ from .schedule import Event, board_for, signature, window
 
 _LOGGER = logging.getLogger(__name__)
 
+# HA weather condition -> Meteocons (line) icon, day and night
+ICONS = {
+    "clear-night": ("clear-night", "clear-night"), "cloudy": ("overcast", "overcast"),
+    "exceptional": ("not-available", "not-available"), "fog": ("fog", "fog"), "hail": ("hail", "hail"),
+    "lightning": ("thunderstorms", "thunderstorms"), "lightning-rainy": ("thunderstorms-rain", "thunderstorms-rain"),
+    "partlycloudy": ("partly-cloudy-day", "partly-cloudy-night"), "pouring": ("extreme-rain", "extreme-rain"),
+    "rainy": ("rain", "rain"), "snowy": ("snow", "snow"), "snowy-rainy": ("sleet", "sleet"),
+    "sunny": ("clear-day", "clear-night"), "windy": ("wind", "wind"), "windy-variant": ("wind", "wind"),
+}
+
 CONDITIONS = {
     "clear-night": "Clear", "cloudy": "Cloudy", "exceptional": "Unusual", "fog": "Fog", "hail": "Hail",
     "lightning": "Storms", "lightning-rainy": "Storms", "partlycloudy": "Partly cloudy", "pouring": "Heavy rain",
@@ -45,6 +55,7 @@ class DaybookEngine:
         self.preview_updated: datetime | None = None
         self._events: list[Event] = []
         self._weather: str | None = None
+        self._weather_icon: str | None = None
         self._sig: tuple | None = None
         self._ours: str | None = None        # our content id on the TV
         self._art: str | None = None         # Frame of Mind's content id to go back to
@@ -139,6 +150,16 @@ class DaybookEngine:
             return
         self._events = events
         self._weather = await self._read_weather()
+        self._weather_icon = self._icon_for()
+
+    def _icon_for(self) -> str | None:
+        st = self.hass.states.get(self.weather_entity) if self.weather_entity else None
+        if not st:
+            return None
+        sun = self.hass.states.get("sun.sun")
+        night = bool(sun and sun.state == "below_horizon")
+        day_night = ICONS.get(st.state, ("not-available", "not-available"))
+        return day_night[1] if night else day_night[0]
 
     async def _read_weather(self) -> str | None:
         ent = self.weather_entity
@@ -221,7 +242,7 @@ class DaybookEngine:
         if not fom:
             self.status = "no_painting"
             return
-        board = board_for(self._events, now, self._weather)
+        board = board_for(self._events, now, self._weather, self._icon_for())
         sig = (fom.attributes.get("artwork_id"), signature(board))
         if sig == self._sig and not force:
             self.status = "showing"

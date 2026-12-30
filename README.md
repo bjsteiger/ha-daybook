@@ -48,6 +48,6 @@ All in `custom_components/daybook/render.py`, and checked by `tests/test_rules.p
 
 Run `python -m pytest tests`. Add your own paintings to `tests/paintings/` as `name.jpg` plus `name.txt` holding its palette hex colors.
 
-## Fonts
+## Fonts and icons
 
-Fraunces and Figtree, SIL Open Font License 1.1 (see `custom_components/daybook/fonts/`).
+Fraunces and Figtree, SIL Open Font License 1.1 (see `custom_components/daybook/fonts/`). Weather icons are [Meteocons](https://meteocons.com) by Bas Milius, line style, MIT (see `custom_components/daybook/icons/`), picked from the weather condition and whether the sun is up.

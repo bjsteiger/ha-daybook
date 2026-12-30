@@ -19,7 +19,7 @@ BUSY = R.Board(
     R.Item("Quarterly business review with the EMEA partner leadership team and finance", "1:30 to 2:45"),
     R.Item("Brand refresh creative review, round two with agency", "3:00 to 4:00"), "Next",
     [("4:00", "Candidate interview, Senior Product Marketing Manager"), ("4:30", "Weekly 1:1"),
-     ("5:00", "Budget sync"), ("5:30", "Board deck prep"), ("6:00", "APAC standup")])
+     ("5:00", "Budget sync"), ("5:30", "Board deck prep"), ("6:00", "APAC standup")], "partly-cloudy-day")
 
 
 def _solid(c):
@@ -104,3 +104,15 @@ def test_board_states():
     assert b.next.title == "Sync" and b.later == []
     b = Sch.board_for(EVENTS, DAY.replace(hour=11), None)
     assert b.now.title == "Free until 1:30" and b.next.title == "Review" and b.later == [("3:00", "Sync")]
+
+
+def test_every_icon_is_bundled():
+    import re
+    src = (Path(R.__file__).parent / "engine.py").read_text()
+    block = src.split("ICONS = {", 1)[1].split("}", 1)[0]
+    names = set(re.findall(r'"([a-z-]+)"', block.split(":", 1)[1])) | {"not-available"}
+    names -= {k for k in re.findall(r'"([a-z-]+)":', block)}
+    for n in re.findall(r'\("([a-z-]+)", "([a-z-]+)"\)', block):
+        names |= set(n)
+    missing = [n for n in names if not (R.ICON_DIR / f"{n}.png").exists()]
+    assert not missing, missing

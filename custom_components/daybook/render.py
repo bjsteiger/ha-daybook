@@ -16,6 +16,8 @@ W, H = 3840, 2160
 S = W / 1920
 
 FONT_DIR = Path(__file__).parent / "fonts"
+ICON_DIR = Path(__file__).parent / "icons"
+ICON_BOX = 46        # design px; Meteocons art fills about two thirds of its box
 
 # Contrast floors the band must meet (WCAG ratio, against the brightest 5% of the band)
 INK_MIN = 4.5
@@ -33,16 +35,6 @@ LATER_MAX = 3
 
 STOPWORDS = {"the", "a", "an", "and", "or", "of", "to", "for", "with", "in", "on", "at", "by", "from", "&"}
 
-CLOUD = [(7.0, 18.0), (17.58, 18.0), (18.28, 17.92), (18.95, 17.72), (19.58, 17.4), (20.14, 16.98),
-         (20.62, 16.46), (21.01, 15.87), (21.28, 15.22), (21.43, 14.53), (21.47, 13.83), (21.37, 13.13),
-         (21.16, 12.46), (20.83, 11.84), (20.4, 11.28), (19.88, 10.81), (19.28, 10.43), (18.63, 10.17),
-         (18.07, 9.89), (17.87, 9.21), (17.6, 8.57), (17.25, 7.95), (16.83, 7.38), (16.35, 6.87),
-         (15.81, 6.41), (15.22, 6.03), (14.59, 5.71), (13.93, 5.47), (13.25, 5.31), (12.55, 5.23),
-         (11.84, 5.23), (11.14, 5.31), (10.46, 5.48), (9.8, 5.72), (9.17, 6.05), (8.58, 6.44),
-         (8.05, 6.9), (7.57, 7.42), (7.16, 7.99), (6.81, 8.6), (6.44, 9.13), (5.77, 9.34), (5.14, 9.65),
-         (4.56, 10.06), (4.06, 10.55), (3.63, 11.12), (3.31, 11.74), (3.08, 12.41), (2.96, 13.1),
-         (2.95, 13.8), (3.05, 14.5), (3.25, 15.18), (3.56, 15.81), (3.97, 16.39), (4.46, 16.89),
-         (5.02, 17.32), (5.64, 17.65), (6.31, 17.88), (7.0, 18.0)]
 
 
 @dataclass
@@ -60,6 +52,7 @@ class Board:
     next: Item | None
     next_label: str = "Next"
     later: list[tuple[str, str]] = field(default_factory=list)
+    weather_icon: str | None = None   # a Meteocons name, like partly-cloudy-day
 
 
 @dataclass
@@ -197,7 +190,8 @@ def _layout(board: Board, fonts: Fonts) -> list[_Op]:
     if board.weather:
         ops.append(_Op("text", board.weather, fonts.weather, "muted", y + 22 * S, right=R))
         ww = _width(fonts.weather, board.weather)
-        ops.append(_Op("icon", "", None, "muted", y, right=R - ww - 40 * S))
+        if board.weather_icon:
+            ops.append(_Op("icon", board.weather_icon, None, "muted", y + 22 * S - 8 * S, right=R - ww - 8 * S))
 
     # bottom-up: Later, Next, Now
     label_track = 3.6 * S
@@ -249,7 +243,7 @@ def _left_edge(ops: list[_Op]) -> float:
     xs = []
     for o in ops:
         if o.kind == "icon":
-            xs.append(o.right)
+            xs.append(o.right - ICON_BOX * S * 0.85)
         else:
             xs.append(o.right - _width(o.font, o.text, o.track))
     return min(xs) if xs else W - MARGIN * S
@@ -263,6 +257,22 @@ def _draw_text(d: ImageDraw.ImageDraw, o: _Op, fill) -> None:
     for i, ch in enumerate(o.text):
         x = x0 + o.font.getlength(o.text[:i]) + o.track * i
         d.text((x, o.baseline), ch, font=o.font, fill=fill, anchor="ls")
+
+
+_ICONS: dict = {}
+
+
+def _icon(name: str):
+    if name not in _ICONS:
+        path = ICON_DIR / f"{name}.png"
+        if not path.exists():
+            path = ICON_DIR / "not-available.png"
+        try:
+            box = round(ICON_BOX * S)
+            _ICONS[name] = Image.open(path).convert("RGBA").resize((box, box), Image.LANCZOS)
+        except OSError:
+            _ICONS[name] = None
+    return _ICONS[name]
 
 
 def _cover(img: Image.Image) -> Image.Image:
@@ -319,9 +329,12 @@ def render(painting: Image.Image, colors: list[str], board: Board) -> Result:
     for o in ops:
         fill = colors_[o.color]
         if o.kind == "icon":
-            k = 30 * S / 24
-            pts = [(o.right + x * k, o.baseline + y_ * k) for x, y_ in CLOUD]
-            td.line(pts, fill=fill, width=max(2, round(1.5 * k)), joint="curve")
+            icon = _icon(o.text)
+            if icon is not None:
+                # art is centred in its box with ~14% padding; line up its right edge and middle
+                box = round(ICON_BOX * S)
+                x = round(o.right - box * 0.86)
+                text.alpha_composite(icon, (x, round(o.baseline - box / 2)))
         else:
             _draw_text(td, o, fill)
     shadow_col = mix(darkest, (0, 0, 0), 0.4)

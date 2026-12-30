@@ -61,7 +61,7 @@ def window(events: list[Event], now: datetime, opts: dict, art_change: str | Non
     return Window(start, end) if start < end else Window(None, None)
 
 
-def board_for(events: list[Event], now: datetime, weather: str | None) -> Board:
+def board_for(events: list[Event], now: datetime, weather: str | None, icon: str | None = None) -> Board:
     events = sorted(events, key=lambda e: (e.start, e.end))
     ongoing = [e for e in events if e.start <= now < e.end]
     upcoming = [e for e in events if e.start > now]
@@ -84,11 +84,12 @@ def board_for(events: list[Event], now: datetime, weather: str | None) -> Board:
         now=now_item,
         next=nxt,
         later=later,
+        weather_icon=icon if weather else None,
     )
 
 
 def signature(board: Board) -> tuple:
-    return (board.weekday, board.date, board.weather,
+    return (board.weekday, board.date, board.weather, board.weather_icon,
             board.now and (board.now.title, board.now.when),
             board.next and (board.next.title, board.next.when),
             tuple(board.later))
