@@ -309,7 +309,10 @@ class DaybookEngine:
         if not pic.startswith("/local/"):
             self.status = "no_painting"
             return
-        path = self.hass.config.path("www", pic.split("?")[0][len("/local/"):])
+        path = self._painting_path(pic)
+        if path is None:
+            self.status = "no_painting"
+            return
         colors = list(fom.attributes.get("colors") or [])
         result = await self.hass.async_add_executor_job(self._draw, path, colors, board)
         out_path = await self.hass.async_add_executor_job(self._write, result.image)
@@ -332,11 +335,23 @@ class DaybookEngine:
         self.detail.update({"content_id": new_id, "band": result.scrim, "ink_contrast": result.ink_contrast,
                             "muted_contrast": result.muted_contrast, "painting": fom.state})
 
+    def _painting_path(self, pic: str) -> str | None:
+        """The painting's file under /config/www, refusing anything that points outside it."""
+        www = os.path.realpath(self.hass.config.path("www"))
+        rel = pic.split("?")[0][len("/local/"):]
+        path = os.path.realpath(os.path.join(www, rel))
+        if not path.startswith(www + os.sep) or not path.lower().endswith((".jpg", ".jpeg", ".png")):
+            _LOGGER.warning("Daybook ignored a painting path outside /config/www: %s", pic)
+            return None
+        return path
+
     # ---------- executor ----------
 
     @staticmethod
     def _draw(path: str, colors: list[str], board) -> R.Result:
         with Image.open(path) as img:
+            if img.width * img.height > 60_000_000:  # far past any 4K painting
+                raise ValueError(f"painting too large: {img.width}x{img.height}")
             return R.render(img, colors, board)
 
     def _write(self, img: Image.Image) -> str:
