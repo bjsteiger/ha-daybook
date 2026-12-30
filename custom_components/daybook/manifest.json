@@ -1,0 +1,14 @@
+{
+  "domain": "daybook",
+  "name": "Daybook",
+  "codeowners": ["@bjsteiger"],
+  "config_flow": true,
+  "dependencies": ["calendar"],
+  "after_dependencies": ["samsungtv_smart", "frame_of_mind", "weather", "media_source"],
+  "documentation": "https://github.com/bjsteiger/ha-daybook",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/bjsteiger/ha-daybook/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

@@ -1,0 +1,94 @@
+"""Decide what the board says and whether it should be on screen. No Home Assistant imports."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta
+
+try:
+    from .render import Board, Item
+except ImportError:  # tests load this file on its own
+    from render import Board, Item
+
+
+@dataclass
+class Event:
+    title: str
+    start: datetime
+    end: datetime
+
+
+@dataclass
+class Window:
+    start: datetime | None
+    end: datetime | None
+
+    def active(self, now: datetime) -> bool:
+        return self.start is not None and self.end is not None and self.start <= now < self.end
+
+
+def _hm(t: datetime) -> str:
+    h = t.hour % 12 or 12
+    return f"{h}:{t.minute:02d}"
+
+
+def _span(e: Event) -> str:
+    return f"{_hm(e.start)} to {_hm(e.end)}"
+
+
+def _at(day: datetime, hhmmss: str) -> datetime:
+    parts = [int(p) for p in hhmmss.split(":")] + [0, 0]
+    return day.replace(hour=parts[0], minute=parts[1], second=parts[2], microsecond=0)
+
+
+def window(events: list[Event], now: datetime, opts: dict, art_change: str | None) -> Window:
+    if not events:
+        return Window(None, None)
+    first = min(e.start for e in events)
+    last = max(e.end for e in events)
+    if opts["start_mode"] == "fixed":
+        start = _at(now, opts["start_time"])
+    else:
+        start = first - timedelta(minutes=float(opts["start_offset"]))
+    if art_change:
+        start = max(start, _at(now, art_change))
+    if opts["end_mode"] == "fixed":
+        end = _at(now, opts["end_time"])
+    else:
+        end = last + timedelta(minutes=float(opts["end_offset"]))
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = max(start, day_start)
+    end = min(end, day_start + timedelta(days=1))
+    return Window(start, end) if start < end else Window(None, None)
+
+
+def board_for(events: list[Event], now: datetime, weather: str | None) -> Board:
+    events = sorted(events, key=lambda e: (e.start, e.end))
+    ongoing = [e for e in events if e.start <= now < e.end]
+    upcoming = [e for e in events if e.start > now]
+    cur = max(ongoing, key=lambda e: e.start) if ongoing else None
+
+    if cur:
+        now_item = Item(cur.title, _span(cur))
+    elif upcoming:
+        now_item = Item(f"Free until {_hm(upcoming[0].start)}", "Nothing on the calendar")
+    else:
+        last = max((e.end for e in events), default=None)
+        now_item = Item("Nothing else today", f"Last meeting ended at {_hm(last)}" if last else "")
+
+    nxt = Item(upcoming[0].title, _span(upcoming[0])) if upcoming else None
+    later = [(_hm(e.start), e.title) for e in upcoming[1:]]
+    return Board(
+        weekday=now.strftime("%A"),
+        date=f"{now.strftime('%B')} {now.day}",
+        weather=weather,
+        now=now_item,
+        next=nxt,
+        later=later,
+    )
+
+
+def signature(board: Board) -> tuple:
+    return (board.weekday, board.date, board.weather,
+            board.now and (board.now.title, board.now.when),
+            board.next and (board.next.title, board.next.when),
+            tuple(board.later))

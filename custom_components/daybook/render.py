@@ -1,0 +1,337 @@
+"""Draw the Daybook band over a painting.
+
+Pure Pillow + numpy, no Home Assistant imports, so it can be tested on its own.
+All layout numbers are in design pixels (a 1920x1080 board) and scaled by S.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+import re
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+W, H = 3840, 2160
+S = W / 1920
+
+FONT_DIR = Path(__file__).parent / "fonts"
+
+# Contrast floors the band must meet (WCAG ratio, against the brightest 5% of the band)
+INK_MIN = 4.5
+MUTED_MIN = 3.5
+SCRIM_MAX = 0.92
+
+MARGIN = 36          # outer margin on top, right and bottom
+MAX_W = 420          # widest any line may be
+GROUP_GAP = 64       # space between Now, Next and Later
+INNER_GAP = 6        # title to time
+LABEL_GAP = 8        # label to title
+BAND_PAD = 64        # solid band past the widest line
+FADE = 260           # soft edge of the band
+LATER_MAX = 3
+
+STOPWORDS = {"the", "a", "an", "and", "or", "of", "to", "for", "with", "in", "on", "at", "by", "from", "&"}
+
+CLOUD = [(7.0, 18.0), (17.58, 18.0), (18.28, 17.92), (18.95, 17.72), (19.58, 17.4), (20.14, 16.98),
+         (20.62, 16.46), (21.01, 15.87), (21.28, 15.22), (21.43, 14.53), (21.47, 13.83), (21.37, 13.13),
+         (21.16, 12.46), (20.83, 11.84), (20.4, 11.28), (19.88, 10.81), (19.28, 10.43), (18.63, 10.17),
+         (18.07, 9.89), (17.87, 9.21), (17.6, 8.57), (17.25, 7.95), (16.83, 7.38), (16.35, 6.87),
+         (15.81, 6.41), (15.22, 6.03), (14.59, 5.71), (13.93, 5.47), (13.25, 5.31), (12.55, 5.23),
+         (11.84, 5.23), (11.14, 5.31), (10.46, 5.48), (9.8, 5.72), (9.17, 6.05), (8.58, 6.44),
+         (8.05, 6.9), (7.57, 7.42), (7.16, 7.99), (6.81, 8.6), (6.44, 9.13), (5.77, 9.34), (5.14, 9.65),
+         (4.56, 10.06), (4.06, 10.55), (3.63, 11.12), (3.31, 11.74), (3.08, 12.41), (2.96, 13.1),
+         (2.95, 13.8), (3.05, 14.5), (3.25, 15.18), (3.56, 15.81), (3.97, 16.39), (4.46, 16.89),
+         (5.02, 17.32), (5.64, 17.65), (6.31, 17.88), (7.0, 18.0)]
+
+
+@dataclass
+class Item:
+    title: str
+    when: str
+
+
+@dataclass
+class Board:
+    weekday: str
+    date: str
+    weather: str | None
+    now: Item | None
+    next: Item | None
+    next_label: str = "Next"
+    later: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass
+class Result:
+    image: Image.Image
+    scrim: float
+    ink_contrast: float
+    muted_contrast: float
+    ink: tuple
+    muted: tuple
+    band_width: int
+
+
+# ---------- color math ----------
+
+def _hex(s: str) -> tuple:
+    s = s.lstrip("#")
+    return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _lin(v: float) -> float:
+    v /= 255
+    return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def lum(c) -> float:
+    return 0.2126 * _lin(c[0]) + 0.7152 * _lin(c[1]) + 0.0722 * _lin(c[2])
+
+
+def contrast(a, b) -> float:
+    x, y = lum(a), lum(b)
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+
+
+def mix(a, b, t: float) -> tuple:
+    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def _to_lum(c, target: float, darker: bool) -> tuple:
+    end = (0, 0, 0) if darker else (255, 255, 255)
+    t, o = 0.0, c
+    while t < 1 and (lum(o) > target if darker else lum(o) < target):
+        t += 0.02
+        o = mix(c, end, t)
+    return o
+
+
+def palette_colors(colors: list[str]):
+    pal = sorted((_hex(c) for c in colors), key=lum) or [(40, 40, 40), (220, 220, 220)]
+    darkest = _to_lum(mix(pal[0], (0, 0, 0), 0.35), 0.025, True)
+    lightest = pal[-1]
+    ink = _to_lum(mix(lightest, (255, 255, 255), 0.7), 0.78, False)
+    muted = _to_lum(mix(lightest, (255, 255, 255), 0.35), 0.52, False)
+    return darkest, ink, muted
+
+
+# ---------- type ----------
+
+class Fonts:
+    def __init__(self) -> None:
+        f = lambda name, px: ImageFont.truetype(str(FONT_DIR / name), round(px * S))
+        self.day = f("Fraunces-Regular-104.ttf", 52)
+        self.date = f("Fraunces-Light-76.ttf", 38)
+        self.now = f("Fraunces-Regular-104.ttf", 52)
+        self.next = f("Fraunces-Regular-80.ttf", 40)
+        self.body = f("Figtree-Light.ttf", 24)
+        self.weather = f("Figtree-Light.ttf", 23)
+        self.more = f("Figtree-Light.ttf", 18)
+        self.label = f("Figtree-Medium.ttf", 18)
+
+
+def _width(font, text: str, track: float = 0) -> float:
+    return font.getlength(text) + track * max(0, len(text) - 1)
+
+
+def _fit(font, text: str, max_w: float, track: float = 0) -> str:
+    """Shorten to whole words with an ellipsis; never end on a small word."""
+    if _width(font, text, track) <= max_w:
+        return text
+    words = text.rstrip("…").split(" ")
+    clean = lambda ws: re.sub(r"[,;:·\-–]+$", "", " ".join(ws))
+    while len(words) > 1 and _width(font, clean(words) + "…", track) > max_w:
+        words.pop()
+    while len(words) > 1 and words[-1].strip(",;:").lower() in STOPWORDS:
+        words.pop()
+    s = clean(words)
+    while len(s) > 1 and _width(font, s + "…", track) > max_w:
+        s = s[:-1]
+    return s + "…"
+
+
+def _wrap(font, text: str, max_w: float, max_lines: int = 2, track: float = 0) -> list[str]:
+    words = text.split()
+    lines, cur = [], ""
+    for w in words:
+        t = f"{cur} {w}" if cur else w
+        if cur and _width(font, t, track) > max_w:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = t
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:
+        used = len(" ".join(lines[:max_lines - 1]).split()) if max_lines > 1 else 0
+        lines = lines[:max_lines - 1] + [" ".join(words[used:]) + "…"]
+    return [_fit(font, ln, max_w, track) for ln in lines]
+
+
+# ---------- drawing ----------
+
+@dataclass
+class _Op:
+    kind: str            # text | label | icon
+    text: str
+    font: object
+    color: str           # ink | muted
+    baseline: float
+    track: float = 0
+    right: float = 0
+
+
+def _layout(board: Board, fonts: Fonts) -> list[_Op]:
+    R = W - MARGIN * S
+    mw = MAX_W * S
+    ops: list[_Op] = []
+
+    # top: weekday, date, weather
+    asc = -fonts.day.getbbox(board.weekday, anchor="ls")[1]
+    y = MARGIN * S + asc - 43 * S
+    ops.append(_Op("text", board.weekday, fonts.day, "ink", y + 43 * S, right=R))
+    y += 54.6 * S
+    ops.append(_Op("text", board.date, fonts.date, "muted", y + 32 * S, right=R))
+    y += 54.6 * S + 18 * S
+    if board.weather:
+        ops.append(_Op("text", board.weather, fonts.weather, "muted", y + 22 * S, right=R))
+        ww = _width(fonts.weather, board.weather)
+        ops.append(_Op("icon", "", None, "muted", y, right=R - ww - 40 * S))
+
+    # bottom-up: Later, Next, Now
+    label_track = 3.6 * S
+    blocks = []
+    if board.now:
+        blocks.append(("Now", board.now, fonts.now, 55.1, 44, -0.78 * S))
+    if board.next:
+        blocks.append((board.next_label, board.next, fonts.next, 46, 35, 0))
+
+    later = list(board.later)
+    if len(later) > LATER_MAX:
+        later = later[:LATER_MAX - 1] + [("", f"+{len(board.later) - (LATER_MAX - 1)} more")]
+
+    bottom_text = None
+    if later:
+        bottom_text = later[-1][1]
+    elif blocks:
+        bottom_text = blocks[-1][1].when
+    if bottom_text is None:
+        return ops
+    target = H - MARGIN * S - fonts.body.getbbox(bottom_text, anchor="ls")[3]
+
+    top = None
+    if later:
+        lh, gap = 30 * S, 4 * S
+        ly = target - (len(later) - 1) * (lh + gap) - 23 * S
+        for i, (t, n) in enumerate(later):
+            b = ly + i * (lh + gap) + 23 * S
+            if not t:
+                ops.append(_Op("text", n, fonts.more, "muted", b - 3 * S, right=R))
+            else:
+                ops.append(_Op("text", _fit(fonts.body, f"{t}  {n}", mw), fonts.body, "ink", b, right=R))
+        top = ly - LABEL_GAP * S - 21.6 * S
+        ops.append(_Op("label", "LATER", fonts.label, "muted", top + 16 * S, label_track, R + label_track))
+
+    for label, item, font, lh, base, track in reversed(blocks):
+        nw = (top - GROUP_GAP * S - 28.8 * S) if top is not None else (target - 22 * S)
+        ops.append(_Op("text", _fit(fonts.body, item.when, mw), fonts.body, "ink", nw + 22 * S, right=R))
+        lines = _wrap(font, item.title, mw, 2, track)
+        tt = nw - INNER_GAP * S - len(lines) * lh * S
+        for i, ln in enumerate(lines):
+            ops.append(_Op("text", ln, font, "ink", tt + i * lh * S + base * S, track, R))
+        top = tt - LABEL_GAP * S - 21.6 * S
+        ops.append(_Op("label", label.upper(), fonts.label, "muted", top + 16 * S, label_track, R + label_track))
+    return ops
+
+
+def _left_edge(ops: list[_Op]) -> float:
+    xs = []
+    for o in ops:
+        if o.kind == "icon":
+            xs.append(o.right)
+        else:
+            xs.append(o.right - _width(o.font, o.text, o.track))
+    return min(xs) if xs else W - MARGIN * S
+
+
+def _draw_text(d: ImageDraw.ImageDraw, o: _Op, fill) -> None:
+    if not o.track:
+        d.text((o.right, o.baseline), o.text, font=o.font, fill=fill, anchor="rs")
+        return
+    x0 = o.right - _width(o.font, o.text, o.track)
+    for i, ch in enumerate(o.text):
+        x = x0 + o.font.getlength(o.text[:i]) + o.track * i
+        d.text((x, o.baseline), ch, font=o.font, fill=fill, anchor="ls")
+
+
+def _cover(img: Image.Image) -> Image.Image:
+    r = max(W / img.width, H / img.height)
+    iw, ih = round(img.width * r), round(img.height * r)
+    img = img.convert("RGB").resize((iw, ih), Image.LANCZOS)
+    x, y = (iw - W) // 2, (ih - H) // 2
+    return img.crop((x, y, x + W, y + H))
+
+
+def render(painting: Image.Image, colors: list[str], board: Board) -> Result:
+    fonts = Fonts()
+    base = _cover(painting)
+    darkest, ink, muted = palette_colors(colors)
+
+    ops = _layout(board, fonts)
+    solid = max(0, _left_edge(ops) - BAND_PAD * S)
+    x0 = max(0, solid - FADE * S)
+
+    # blurred copy (blur at quarter size for speed, then scale back)
+    small = base.resize((W // 4, H // 4), Image.BILINEAR).filter(ImageFilter.GaussianBlur(18 * S / 4))
+    blurred = small.resize((W, H), Image.BICUBIC)
+
+    # brightest 5% of the band behind the text decides how dark it must be
+    arr = np.asarray(small, dtype=np.float32)[:, int(solid / 4):]
+    lin = np.where(arr / 255 <= 0.03928, arr / 255 / 12.92, ((arr / 255 + 0.055) / 1.055) ** 2.4)
+    y = (0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]).ravel()
+    flat = arr.reshape(-1, 3)
+    p95 = tuple(int(v) for v in flat[np.argsort(y)[int(len(y) * 0.95)]]) if len(y) else (128, 128, 128)
+
+    a = 0.0
+    while a < SCRIM_MAX and (contrast(ink, mix(p95, darkest, a)) < INK_MIN
+                             or contrast(muted, mix(p95, darkest, a)) < MUTED_MIN):
+        a += 0.02
+    bg = mix(p95, darkest, a)
+
+    # tint, darker toward the bottom
+    alpha_top, alpha_bot = a * 0.88, min(0.95, a * 1.08)
+    grad = np.linspace(alpha_top, alpha_bot, H, dtype=np.float32)[:, None, None]
+    band = np.asarray(blurred, dtype=np.float32) * (1 - grad) + np.array(darkest, np.float32) * grad
+
+    # soft left edge
+    stops = [(0, 0), (70, .15), (130, .45), (200, .8), (260, 1)]
+    xs = np.arange(W, dtype=np.float32)
+    px = [x0 + p / 260 * (solid - x0) for p, _ in stops]
+    mask = np.interp(xs, px, [v for _, v in stops], left=0, right=1)[None, :, None]
+    out = np.asarray(base, dtype=np.float32) * (1 - mask) + band * mask
+    img = Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
+
+    # text with a thin shadow down and to the right
+    colors_ = {"ink": ink + (255,), "muted": muted + (255,)}
+    text = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    td = ImageDraw.Draw(text)
+    for o in ops:
+        fill = colors_[o.color]
+        if o.kind == "icon":
+            k = 30 * S / 24
+            pts = [(o.right + x * k, o.baseline + y_ * k) for x, y_ in CLOUD]
+            td.line(pts, fill=fill, width=max(2, round(1.5 * k)), joint="curve")
+        else:
+            _draw_text(td, o, fill)
+    shadow_col = mix(darkest, (0, 0, 0), 0.4)
+    alpha = text.getchannel("A")
+    sh = Image.new("RGBA", (W, H), shadow_col + (0,))
+    sh.putalpha(alpha.point(lambda v: round(v * 0.55)))
+    sh = sh.transform((W, H), Image.AFFINE, (1, 0, -1.5 * S, 0, 1, -1.5 * S)).filter(ImageFilter.GaussianBlur(1.5 * S / 2))
+    img = img.convert("RGBA")
+    img.alpha_composite(sh)
+    img.alpha_composite(text)
+
+    return Result(img.convert("RGB"), round(a, 2), round(contrast(ink, bg), 2), round(contrast(muted, bg), 2),
+                  ink, muted, round((W - x0) / S))

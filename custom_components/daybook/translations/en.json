@@ -1,0 +1,67 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Daybook",
+        "description": "Show today's meetings over the painting on your Frame.",
+        "data": {
+          "calendars": "Calendars",
+          "start_mode": "Show the agenda",
+          "start_offset": "Minutes before the first meeting",
+          "start_time": "Show at",
+          "end_mode": "Hide the agenda",
+          "end_offset": "Minutes after the last meeting",
+          "end_time": "Hide at"
+        },
+        "data_description": {
+          "start_offset": "Used when the agenda shows before the first meeting.",
+          "start_time": "Used when the agenda shows at a set time.",
+          "end_offset": "Used when the agenda hides after the last meeting.",
+          "end_time": "Used when the agenda hides at a set time."
+        }
+      }
+    },
+    "error": {"no_calendars": "Pick at least one calendar."},
+    "abort": {
+      "already_configured": "Daybook is already set up.",
+      "no_tv": "No Samsung Frame found. Set up the Samsung TV Smart integration first.",
+      "no_frame_of_mind": "Frame of Mind isn't set up. Daybook draws over its painting."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Daybook",
+        "data": {
+          "calendars": "Calendars",
+          "start_mode": "Show the agenda",
+          "start_offset": "Minutes before the first meeting",
+          "start_time": "Show at",
+          "end_mode": "Hide the agenda",
+          "end_offset": "Minutes after the last meeting",
+          "end_time": "Hide at",
+          "tv": "Frame TV",
+          "weather": "Weather"
+        },
+        "data_description": {
+          "tv": "Leave empty to find it automatically.",
+          "weather": "Leave empty to use the first weather entity."
+        }
+      }
+    },
+    "error": {"no_calendars": "Pick at least one calendar."}
+  },
+  "selector": {
+    "start_mode": {"options": {"before_first": "Before the first meeting", "fixed": "At a set time"}},
+    "end_mode": {"options": {"after_last": "After the last meeting", "fixed": "At a set time"}}
+  },
+  "entity": {
+    "switch": {"show_agenda": {"name": "Show agenda"}},
+    "sensor": {"status": {"name": "Status", "state": {
+      "starting": "Starting", "showing": "Showing", "waiting": "Waiting for the first meeting",
+      "hidden": "Done for today", "off": "Turned off", "tv_off": "TV off", "no_painting": "No painting",
+      "error": "Error"}}},
+    "image": {"preview": {"name": "Preview"}},
+    "button": {"refresh": {"name": "Redraw now"}}
+  }
+}

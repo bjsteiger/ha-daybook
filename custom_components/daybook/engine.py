@@ -1,0 +1,284 @@
+"""Daybook engine: watches the calendar and the painting, draws the board and puts it on the Frame."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta
+import io
+import logging
+import os
+from typing import Any, Callable
+
+from PIL import Image
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Event as HAEvent, HomeAssistant, callback
+from homeassistant.helpers.event import (
+    async_track_state_change_event, async_track_time_change, async_track_time_interval,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import render as R
+from .const import CONF_CALENDARS, CONF_TV, CONF_WEATHER, DEFAULTS, DOMAIN, EVENTS_REFRESH_MINUTES, IMAGE_NAME
+from .discovery import find_art_switch, find_daily_change_time, find_frame_of_mind, find_tv, find_weather
+from .schedule import Event, board_for, signature, window
+
+_LOGGER = logging.getLogger(__name__)
+
+CONDITIONS = {
+    "clear-night": "Clear", "cloudy": "Cloudy", "exceptional": "Unusual", "fog": "Fog", "hail": "Hail",
+    "lightning": "Storms", "lightning-rainy": "Storms", "partlycloudy": "Partly cloudy", "pouring": "Heavy rain",
+    "rainy": "Rain", "snowy": "Snow", "snowy-rainy": "Sleet", "sunny": "Sunny", "windy": "Windy",
+    "windy-variant": "Windy",
+}
+
+
+class DaybookEngine:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.opts = {**DEFAULTS, **entry.options}
+        self.enabled = True
+        self.status = "starting"
+        self.detail: dict[str, Any] = {}
+        self.preview: bytes | None = None
+        self.preview_updated: datetime | None = None
+        self._events: list[Event] = []
+        self._weather: str | None = None
+        self._sig: tuple | None = None
+        self._ours: str | None = None        # our content id on the TV
+        self._art: str | None = None         # Frame of Mind's content id to go back to
+        self._lock = asyncio.Lock()
+        self._unsubs: list[Callable] = []
+        self._listeners: list[Callable] = []
+        self._store = Store(hass, 1, f"{DOMAIN}.state")
+        self.tv = find_tv(hass, self.opts.get(CONF_TV))
+        self.art_switch = find_art_switch(hass, self.tv) if self.tv else None
+        self.fom = find_frame_of_mind(hass)
+        self.art_change = find_daily_change_time(hass)
+        self.weather_entity = find_weather(hass, self.opts.get(CONF_WEATHER))
+
+    # ---------- lifecycle ----------
+
+    async def async_start(self) -> None:
+        saved = await self._store.async_load() or {}
+        self._ours, self._art = saved.get("ours"), saved.get("art")
+        watch = [e for e in [self.fom, self.tv, self.art_switch, *self.opts[CONF_CALENDARS]] if e]
+        self._unsubs += [
+            async_track_time_interval(self.hass, self._refresh_cb, timedelta(minutes=EVENTS_REFRESH_MINUTES)),
+            async_track_time_change(self.hass, self._tick_cb, second=5),
+            async_track_state_change_event(self.hass, watch, self._state_cb),
+        ]
+        await self.async_refresh_data()
+        self.hass.async_create_task(self.async_update(force=True))
+
+    async def async_stop(self) -> None:
+        for u in self._unsubs:
+            u()
+        self._unsubs.clear()
+
+    def add_listener(self, cb: Callable) -> Callable:
+        self._listeners.append(cb)
+        return lambda: self._listeners.remove(cb)
+
+    @callback
+    def _notify(self) -> None:
+        for cb in list(self._listeners):
+            cb()
+
+    async def _save(self) -> None:
+        await self._store.async_save({"ours": self._ours, "art": self._art})
+
+    # ---------- triggers ----------
+
+    async def _refresh_cb(self, _now) -> None:
+        await self.async_refresh_data()
+        await self.async_update()
+
+    async def _tick_cb(self, _now) -> None:
+        if _now.hour == 0 and _now.minute == 0:
+            await self.async_refresh_data()
+        await self.async_update()
+
+    async def _state_cb(self, event: HAEvent) -> None:
+        eid = event.data["entity_id"]
+        if eid in self.opts[CONF_CALENDARS]:
+            await self.async_refresh_data()
+        await self.async_update(force=eid == self.fom)
+
+    async def async_set_enabled(self, on: bool) -> None:
+        self.enabled = on
+        await self.async_update(force=True)
+
+    # ---------- data ----------
+
+    async def async_refresh_data(self) -> None:
+        now = dt_util.now()
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        end = start + timedelta(days=1)
+        events: list[Event] = []
+        try:
+            resp = await self.hass.services.async_call(
+                "calendar", "get_events",
+                {"start_date_time": start.isoformat(), "end_date_time": end.isoformat()},
+                target={"entity_id": self.opts[CONF_CALENDARS]}, blocking=True, return_response=True)
+            seen = set()
+            for cal in (resp or {}).values():
+                for ev in cal.get("events", []):
+                    s, e = ev.get("start", ""), ev.get("end", "")
+                    if "T" not in s:          # all-day
+                        continue
+                    sd, ed = dt_util.as_local(dt_util.parse_datetime(s)), dt_util.as_local(dt_util.parse_datetime(e))
+                    key = (ev.get("summary"), sd)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    events.append(Event(ev.get("summary") or "Busy", sd, ed))
+        except Exception as err:  # keep the last good copy
+            _LOGGER.warning("Daybook could not read calendars: %s", err)
+            return
+        self._events = events
+        self._weather = await self._read_weather()
+
+    async def _read_weather(self) -> str | None:
+        ent = self.weather_entity
+        st = self.hass.states.get(ent) if ent else None
+        if not st or st.state in ("unavailable", "unknown"):
+            return None
+        temp = st.attributes.get("temperature")
+        text = f"{round(temp)}°  " if temp is not None else ""
+        text += CONDITIONS.get(st.state, st.state.replace("-", " ").capitalize())
+        try:
+            resp = await self.hass.services.async_call(
+                "weather", "get_forecasts", {"type": "daily"}, target={"entity_id": ent},
+                blocking=True, return_response=True)
+            day = (resp or {}).get(ent, {}).get("forecast", [])[0]
+            hi, lo = day.get("temperature"), day.get("templow")
+            if hi is not None and lo is not None:
+                text += f" · H {round(hi)}° L {round(lo)}°"
+        except Exception:  # forecast is optional
+            pass
+        return text
+
+    # ---------- TV ----------
+
+    async def _tv(self, service: str, data: dict) -> dict:
+        resp = await self.hass.services.async_call(
+            "samsungtv_smart", service, data, target={"entity_id": self.tv},
+            blocking=True, return_response=True)
+        return (resp or {}).get(self.tv, {}) or {}
+
+    def _tv_showing_art(self) -> bool:
+        tv = self.hass.states.get(self.tv) if self.tv else None
+        if not tv or tv.state != "on":
+            return False
+        if self.art_switch:
+            sw = self.hass.states.get(self.art_switch)
+            return bool(sw and sw.state == "on")
+        return True
+
+    async def _hide(self) -> None:
+        if not self._ours:
+            return
+        if self._tv_showing_art():
+            try:
+                cur = (await self._tv("art_get_current", {})).get("current", {}).get("content_id")
+                if cur == self._ours and self._art:
+                    await self._tv("art_select_image", {"content_id": self._art, "show": True, "wake": False})
+                await self._tv("art_delete", {"content_id": self._ours})
+            except Exception as err:
+                _LOGGER.warning("Daybook could not remove its image: %s", err)
+                return
+            self._ours, self._sig = None, None
+            await self._save()
+
+    # ---------- main ----------
+
+    async def async_update(self, force: bool = False) -> None:
+        async with self._lock:
+            try:
+                await self._update(force)
+            except Exception as err:
+                _LOGGER.exception("Daybook update failed")
+                self.status, self.detail = "error", {"error": str(err)}
+            self._notify()
+
+    async def _update(self, force: bool) -> None:
+        now = dt_util.now()
+        art_change = self.hass.states.get(self.art_change).state if self.art_change and self.hass.states.get(self.art_change) else None
+        win = window(self._events, now, self.opts, art_change)
+        self.detail = {"window_start": win.start, "window_end": win.end, "events_today": len(self._events)}
+
+        if not self.enabled or not win.active(now):
+            await self._hide()
+            self.status = "off" if not self.enabled else ("waiting" if win.start and now < win.start else "hidden")
+            return
+        if not self._tv_showing_art():
+            self.status = "tv_off"
+            return
+
+        fom = self.hass.states.get(self.fom) if self.fom else None
+        if not fom:
+            self.status = "no_painting"
+            return
+        board = board_for(self._events, now, self._weather)
+        sig = (fom.attributes.get("artwork_id"), signature(board))
+        if sig == self._sig and not force:
+            self.status = "showing"
+            return
+
+        # what's on screen now? if it isn't ours, that's the painting to go back to
+        cur = (await self._tv("art_get_current", {})).get("current", {}).get("content_id")
+        if cur and cur != self._ours:
+            self._art = cur
+        if sig == self._sig and cur == self._ours:
+            self.status = "showing"
+            return
+
+        pic = fom.attributes.get("entity_picture", "")
+        if not pic.startswith("/local/"):
+            self.status = "no_painting"
+            return
+        path = self.hass.config.path("www", pic.split("?")[0][len("/local/"):])
+        colors = list(fom.attributes.get("colors") or [])
+        result = await self.hass.async_add_executor_job(self._draw, path, colors, board)
+        out_path = await self.hass.async_add_executor_job(self._write, result.image)
+
+        up = await self._tv("art_upload", {"file_path": out_path, "file_type": "jpg", "matte_id": "none", "show": True})
+        new_id = up.get("content_id")
+        if not new_id:
+            raise RuntimeError(f"upload failed: {up}")
+        old, self._ours, self._sig = self._ours, new_id, sig
+        await self._save()
+        if old and old != new_id:
+            try:
+                await self._tv("art_delete", {"content_id": old})
+            except Exception as err:
+                _LOGGER.warning("Daybook could not delete %s: %s", old, err)
+
+        self.preview = await self.hass.async_add_executor_job(self._small, result.image)
+        self.preview_updated = now
+        self.status = "showing"
+        self.detail.update({"content_id": new_id, "band": result.scrim, "ink_contrast": result.ink_contrast,
+                            "muted_contrast": result.muted_contrast, "painting": fom.state})
+
+    # ---------- executor ----------
+
+    @staticmethod
+    def _draw(path: str, colors: list[str], board) -> R.Result:
+        with Image.open(path) as img:
+            return R.render(img, colors, board)
+
+    def _write(self, img: Image.Image) -> str:
+        media = next(iter(self.hass.config.media_dirs.values()), self.hass.config.path("media"))
+        folder = os.path.join(media, DOMAIN)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, IMAGE_NAME)
+        img.save(path, "JPEG", quality=92)
+        return path
+
+    @staticmethod
+    def _small(img: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        img.resize((1920, 1080)).save(buf, "JPEG", quality=85)
+        return buf.getvalue()
