@@ -70,7 +70,7 @@ def board_for(events: list[Event], now: datetime, weather: str | None, icon: str
     if cur:
         now_item = Item(cur.title, _span(cur))
     elif upcoming:
-        now_item = Item(f"Free until {_hm(upcoming[0].start)}", "Nothing on the calendar")
+        now_item = None  # nothing on right now: show only Next and Later
     else:
         now_item = Item("", "")
 

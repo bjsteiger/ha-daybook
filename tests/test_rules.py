@@ -103,7 +103,9 @@ def test_board_states():
     assert b.now.title == "Review" and b.now.when == "1:30 to 2:45"
     assert b.next.title == "Sync" and b.later == []
     b = Sch.board_for(EVENTS, DAY.replace(hour=11), None)
-    assert b.now.title == "Free until 1:30" and b.next.title == "Review" and b.later == [("3:00", "Sync")]
+    assert b.now is None and b.next.title == "Review" and b.later == [("3:00", "Sync")]
+    res = R.render(_solid("#808080"), ["#808080", "#707070", "#909090"], b)
+    assert res.image.size == (3840, 2160)
 
 
 def test_every_icon_is_bundled():
