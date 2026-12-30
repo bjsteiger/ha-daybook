@@ -72,8 +72,7 @@ def board_for(events: list[Event], now: datetime, weather: str | None, icon: str
     elif upcoming:
         now_item = Item(f"Free until {_hm(upcoming[0].start)}", "Nothing on the calendar")
     else:
-        last = max((e.end for e in events), default=None)
-        now_item = Item("Nothing else today", f"Last meeting ended at {_hm(last)}" if last else "")
+        now_item = Item("Nothing else today", "")
 
     nxt = Item(upcoming[0].title, _span(upcoming[0])) if upcoming else None
     later = [(_hm(e.start), e.title) for e in upcoming[1:]]
@@ -85,11 +84,12 @@ def board_for(events: list[Event], now: datetime, weather: str | None, icon: str
         next=nxt,
         later=later,
         weather_icon=icon if weather else None,
+        now_label="Now" if (cur or upcoming) else "",
     )
 
 
 def signature(board: Board) -> tuple:
-    return (board.weekday, board.date, board.weather, board.weather_icon,
+    return (board.weekday, board.date, board.weather, board.weather_icon, board.now_label,
             board.now and (board.now.title, board.now.when),
             board.next and (board.next.title, board.next.when),
             tuple(board.later))

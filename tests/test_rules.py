@@ -116,3 +116,11 @@ def test_every_icon_is_bundled():
         names |= set(n)
     missing = [n for n in names if not (R.ICON_DIR / f"{n}.png").exists()]
     assert not missing, missing
+
+
+def test_done_for_the_day():
+    b = Sch.board_for(EVENTS, DAY.replace(hour=16, minute=5), None)
+    assert b.now.title == "Nothing else today" and b.now.when == "" and b.now_label == ""
+    assert b.next is None and b.later == []
+    res = R.render(_solid("#808080"), ["#808080", "#707070", "#909090"], b)
+    assert res.image.size == (3840, 2160)

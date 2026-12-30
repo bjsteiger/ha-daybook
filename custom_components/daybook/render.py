@@ -53,6 +53,7 @@ class Board:
     next_label: str = "Next"
     later: list[tuple[str, str]] = field(default_factory=list)
     weather_icon: str | None = None   # a Meteocons name, like partly-cloudy-day
+    now_label: str = "Now"             # empty: no label over the first block
 
 
 @dataclass
@@ -197,7 +198,7 @@ def _layout(board: Board, fonts: Fonts) -> list[_Op]:
     label_track = 3.6 * S
     blocks = []
     if board.now:
-        blocks.append(("Now", board.now, fonts.now, 55.1, 44, -0.78 * S))
+        blocks.append((board.now_label, board.now, fonts.now, 55.1, 44, -0.78 * S))
     if board.next:
         blocks.append((board.next_label, board.next, fonts.next, 46, 35, 0))
 
@@ -205,18 +206,12 @@ def _layout(board: Board, fonts: Fonts) -> list[_Op]:
     if len(later) > LATER_MAX:
         later = later[:LATER_MAX - 1] + [("", f"+{len(board.later) - (LATER_MAX - 1)} more")]
 
-    bottom_text = None
-    if later:
-        bottom_text = later[-1][1]
-    elif blocks:
-        bottom_text = blocks[-1][1].when
-    if bottom_text is None:
-        return ops
-    target = H - MARGIN * S - fonts.body.getbbox(bottom_text, anchor="ls")[3]
-
+    floor = H - MARGIN * S          # the lowest ink may go
     top = None
     if later:
         lh, gap = 30 * S, 4 * S
+        last = later[-1][1]
+        target = floor - fonts.body.getbbox(last, anchor="ls")[3]
         ly = target - (len(later) - 1) * (lh + gap) - 23 * S
         for i, (t, n) in enumerate(later):
             b = ly + i * (lh + gap) + 23 * S
@@ -228,14 +223,27 @@ def _layout(board: Board, fonts: Fonts) -> list[_Op]:
         ops.append(_Op("label", "LATER", fonts.label, "muted", top + 16 * S, label_track, R + label_track))
 
     for label, item, font, lh, base, track in reversed(blocks):
-        nw = (top - GROUP_GAP * S - 28.8 * S) if top is not None else (target - 22 * S)
-        ops.append(_Op("text", _fit(fonts.body, item.when, mw), fonts.body, "ink", nw + 22 * S, right=R))
         lines = _wrap(font, item.title, mw, 2, track)
-        tt = nw - INNER_GAP * S - len(lines) * lh * S
+        if item.when:
+            when = _fit(fonts.body, item.when, mw)
+            if top is None:
+                wb = floor - fonts.body.getbbox(when, anchor="ls")[3]
+            else:
+                wb = top - GROUP_GAP * S - 28.8 * S + 22 * S
+            ops.append(_Op("text", when, fonts.body, "ink", wb, right=R))
+            tt = wb - 22 * S - INNER_GAP * S - len(lines) * lh * S
+        elif top is None:  # the title is the bottom line
+            lb = floor - font.getbbox(lines[-1], anchor="ls")[3]
+            tt = lb - (len(lines) - 1) * lh * S - base * S
+        else:
+            tt = top - GROUP_GAP * S - len(lines) * lh * S
         for i, ln in enumerate(lines):
             ops.append(_Op("text", ln, font, "ink", tt + i * lh * S + base * S, track, R))
-        top = tt - LABEL_GAP * S - 21.6 * S
-        ops.append(_Op("label", label.upper(), fonts.label, "muted", top + 16 * S, label_track, R + label_track))
+        if label:
+            top = tt - LABEL_GAP * S - 21.6 * S
+            ops.append(_Op("label", label.upper(), fonts.label, "muted", top + 16 * S, label_track, R + label_track))
+        else:
+            top = tt
     return ops
 
 
