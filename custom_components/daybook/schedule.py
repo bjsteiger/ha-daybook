@@ -72,7 +72,7 @@ def board_for(events: list[Event], now: datetime, weather: str | None, icon: str
     elif upcoming:
         now_item = Item(f"Free until {_hm(upcoming[0].start)}", "Nothing on the calendar")
     else:
-        now_item = Item("Nothing else today", "")
+        now_item = Item("", "")
 
     nxt = Item(upcoming[0].title, _span(upcoming[0])) if upcoming else None
     later = [(_hm(e.start), e.title) for e in upcoming[1:]]
@@ -84,7 +84,7 @@ def board_for(events: list[Event], now: datetime, weather: str | None, icon: str
         next=nxt,
         later=later,
         weather_icon=icon if weather else None,
-        now_label="Now" if (cur or upcoming) else "",
+        now_label="Now" if (cur or upcoming) else "Nothing else today",
     )
 
 

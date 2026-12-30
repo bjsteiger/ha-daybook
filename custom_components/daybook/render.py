@@ -223,6 +223,15 @@ def _layout(board: Board, fonts: Fonts) -> list[_Op]:
         ops.append(_Op("label", "LATER", fonts.label, "muted", top + 16 * S, label_track, R + label_track))
 
     for label, item, font, lh, base, track in reversed(blocks):
+        if not item.title and not item.when:  # a label on its own, like NOTHING ELSE TODAY
+            text = label.upper()
+            if top is None:
+                lb = floor - fonts.label.getbbox(text, anchor="ls")[3]
+            else:
+                lb = top - GROUP_GAP * S - 21.6 * S + 16 * S
+            ops.append(_Op("label", text, fonts.label, "muted", lb, label_track, R + label_track))
+            top = lb - 16 * S
+            continue
         lines = _wrap(font, item.title, mw, 2, track)
         if item.when:
             when = _fit(fonts.body, item.when, mw)
