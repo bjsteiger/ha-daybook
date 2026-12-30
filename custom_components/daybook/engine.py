@@ -15,7 +15,7 @@ from homeassistant.core import Event as HAEvent, HomeAssistant, callback
 from homeassistant.helpers.event import (
     async_call_later, async_track_state_change_event, async_track_time_change, async_track_time_interval,
 )
-from homeassistant.helpers.storage import Store
+from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.util import dt as dt_util
 
 from . import render as R
@@ -80,6 +80,7 @@ class DaybookEngine:
 
     async def async_start(self) -> None:
         saved = await self._store.async_load() or {}
+        await self.hass.async_add_executor_job(self._remove_old_media_copy)
         self._ours, self._art, self._art_for = saved.get("ours"), saved.get("art"), saved.get("art_for")
         watch = [e for e in [self.fom, self.tv, self.art_switch, *self.opts[CONF_CALENDARS]] if e]
         self._unsubs += [
@@ -355,12 +356,28 @@ class DaybookEngine:
             return R.render(img, colors, board)
 
     def _write(self, img: Image.Image) -> str:
-        media = next(iter(self.hass.config.media_dirs.values()), self.hass.config.path("media"))
-        folder = os.path.join(media, DOMAIN)
-        os.makedirs(folder, exist_ok=True)
+        """Save the board in HA's private storage folder (not served on the web, not in the Media browser)."""
+        folder = self.hass.config.path(STORAGE_DIR, DOMAIN)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
         path = os.path.join(folder, IMAGE_NAME)
-        img.save(path, "JPEG", quality=92)
+        tmp = path + ".part"
+        img.save(tmp, "JPEG", quality=92)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
         return path
+
+    def _remove_old_media_copy(self) -> None:
+        """Versions before 0.1.11 saved the board in /media/daybook; take it away."""
+        for media in self.hass.config.media_dirs.values():
+            folder = os.path.join(media, DOMAIN)
+            old = os.path.join(folder, IMAGE_NAME)
+            try:
+                if os.path.isfile(old):
+                    os.remove(old)
+                if os.path.isdir(folder) and not os.listdir(folder):
+                    os.rmdir(folder)
+            except OSError as err:
+                _LOGGER.debug("Daybook could not remove %s: %s", old, err)
 
     @staticmethod
     def _small(img: Image.Image) -> bytes:
