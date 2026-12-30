@@ -33,7 +33,7 @@ HACS → three dots → **Custom repositories** → add this repo as an *Integra
 
 ## How it behaves
 
-- Checks the calendar every 10 minutes and on any calendar change. Checks the board every minute and redraws only when the text, weather or painting changed.
+- Checks the calendar every 5 minutes and on any calendar change. Checks the board every minute and redraws only when the text, weather or painting changed.
 - Waits while the TV is off or out of Art Mode.
 - Keeps exactly one Daybook image on the TV. Each new one replaces and deletes the last, and Frame of Mind's images are never touched.
 
