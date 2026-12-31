@@ -25,9 +25,12 @@ from .schedule import Event, board_for, signature, window
 
 _LOGGER = logging.getLogger(__name__)
 
-# Frame of Mind updates its sensor before it uploads the painting (about 25 s), so wait this long
-# after a painting change before reading the TV and drawing over it.
+# Frame of Mind updates its sensor before it uploads the painting (about 25 s). From 0.4.1 it fires
+# EVENT_DISPLAYED once the painting is on the TV, and Daybook draws then. The wait below is only a
+# fallback: the full minute for older versions, longer once the event has been seen (it should win).
+EVENT_DISPLAYED = "frame_of_mind_artwork_displayed"
 PAINTING_SETTLE = timedelta(seconds=60)
+PAINTING_SETTLE_WITH_EVENT = timedelta(seconds=180)
 
 # HA weather condition -> Meteocons (line) icon, day and night
 ICONS = {
@@ -67,6 +70,7 @@ class DaybookEngine:
         self._art_for: str | None = None     # the artwork_id that content id belongs to
         self._settle_until: datetime | None = None
         self._settle_unsub: Callable | None = None
+        self._has_displayed_event = False
         self._lock = asyncio.Lock()
         self._unsubs: list[Callable] = []
         self._listeners: list[Callable] = []
@@ -88,6 +92,7 @@ class DaybookEngine:
             async_track_time_interval(self.hass, self._refresh_cb, timedelta(minutes=EVENTS_REFRESH_MINUTES)),
             async_track_time_change(self.hass, self._tick_cb, second=5),
             async_track_state_change_event(self.hass, watch, self._state_cb),
+            self.hass.bus.async_listen(EVENT_DISPLAYED, self._displayed_cb),
         ]
         await self.async_refresh_data()
         self.hass.async_create_task(self.async_update(force=True))
@@ -152,10 +157,20 @@ class DaybookEngine:
             await self.async_refresh_data()
         await self.async_update()
 
+    async def _displayed_cb(self, event: HAEvent) -> None:
+        """Frame of Mind says its painting is on the TV now: draw over it without waiting."""
+        self._has_displayed_event = True
+        if self._settle_unsub:
+            self._settle_unsub()
+            self._settle_unsub = None
+        self._settle_until = None
+        await self.async_update(force=True)
+
     @callback
     def _settle(self) -> None:
         """A new painting: let Frame of Mind finish putting it on the TV, then draw over it."""
-        self._settle_until = dt_util.now() + PAINTING_SETTLE
+        wait = PAINTING_SETTLE_WITH_EVENT if self._has_displayed_event else PAINTING_SETTLE
+        self._settle_until = dt_util.now() + wait
         if self._settle_unsub:
             self._settle_unsub()
 
@@ -164,7 +179,7 @@ class DaybookEngine:
             self._settle_until = None
             await self.async_update(force=True)
 
-        self._settle_unsub = async_call_later(self.hass, PAINTING_SETTLE.total_seconds() + 2, _go)
+        self._settle_unsub = async_call_later(self.hass, wait.total_seconds() + 2, _go)
         self.status = "waiting_for_painting"
         self._notify()
 
