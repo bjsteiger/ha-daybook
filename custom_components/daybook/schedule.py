@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from datetime import datetime, time, timedelta
 
 try:
@@ -89,9 +90,32 @@ def board_for(events: list[Event], now: datetime, weather: str | None, icon: str
     )
 
 
+_URL = re.compile(r"https?://\S+|\b[\w.-]+\.(?:zoom\.us|webex\.com)/\S*", re.I)
+_SERVICES = [("zoom.us", "Zoom"), ("teams.microsoft", "Teams"), ("teams.live", "Teams"), ("meet.google", "Google Meet"),
+             ("webex", "Webex"), ("gotomeet", "GoTo Meeting"), ("goto.com", "GoTo Meeting"), ("whereby", "Whereby"),
+             ("chime.aws", "Chime"), ("facetime", "FaceTime"), ("slack.com", "Slack huddle")]
+
+
+def clean_location(raw: str) -> str:
+    """A short, safe place: links become the service name (no join codes or passwords), addresses keep their first line."""
+    if not raw:
+        return ""
+    links = _URL.findall(raw)
+    service = ""
+    for link in links:
+        low = link.lower()
+        service = next((name for key, name in _SERVICES if key in low), "") or service or "Online"
+    text = _URL.sub(" ", raw)
+    first = next((ln.strip(" ,;·-") for ln in text.splitlines() if ln.strip(" ,;·-")), "")
+    first = re.sub(r"\s{2,}", " ", first)
+    if service and first and service.lower() not in first.lower():
+        return f"{first} · {service}"
+    return first or service
+
+
 def _entry(e: Event) -> dict:
     return {"title": e.title, "start": e.start.isoformat(), "end": e.end.isoformat(),
-            "time": _hm(e.start), "when": _span(e), "location": e.location}
+            "time": _hm(e.start), "when": _span(e), "location": clean_location(e.location)}
 
 
 def _day_label(day: datetime, now: datetime) -> str:

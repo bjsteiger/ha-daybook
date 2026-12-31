@@ -161,3 +161,13 @@ def test_agenda_next_day():
     b = agenda([], thu.replace(hour=18), [Event("Wrap up", fri.replace(hour=15), fri.replace(hour=16))])
     assert b["state"] == "clear" and b["next_day"]["label"] == "Tomorrow"
     assert agenda([], fri, [])["next_day"] is None
+
+
+def test_clean_location():
+    c = Sch.clean_location
+    assert c("https://example.zoom.us/j/12345678901?pwd=FAKEpasscode123") == "Zoom"
+    assert c("12 Main St\nSpringfield, PA, United States") == "12 Main St"
+    assert c("Microsoft Teams Meeting https://teams.microsoft.com/l/meetup-join/19%3a") == "Microsoft Teams Meeting"
+    assert c("Conference Room B; https://meet.google.com/abc-defg-hij") == "Conference Room B · Google Meet"
+    assert c("https://example.com/room/42") == "Online"
+    assert c("") == "" and c("Home") == "Home"
