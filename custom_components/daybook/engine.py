@@ -99,6 +99,19 @@ class DaybookEngine:
             u()
         self._unsubs.clear()
 
+    @property
+    def events(self) -> list[Event]:
+        return list(self._events)
+
+    @property
+    def calendars(self) -> list[str]:
+        return list(self.opts[CONF_CALENDARS])
+
+    async def async_refresh(self) -> None:
+        """Re-read the calendars now and update the board and the agenda sensor."""
+        await self.async_refresh_data()
+        await self.async_update(force=True)
+
     def add_listener(self, cb: Callable) -> Callable:
         self._listeners.append(cb)
         return lambda: self._listeners.remove(cb)

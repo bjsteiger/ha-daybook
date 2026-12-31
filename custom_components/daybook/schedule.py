@@ -88,6 +88,39 @@ def board_for(events: list[Event], now: datetime, weather: str | None, icon: str
     )
 
 
+def _entry(e: Event) -> dict:
+    return {"title": e.title, "start": e.start.isoformat(), "end": e.end.isoformat(),
+            "time": _hm(e.start), "when": _span(e)}
+
+
+def agenda(events: list[Event], now: datetime) -> dict:
+    """Today's agenda as plain data, by the same rules as the board.
+
+    state: in_meeting (something is on now), free (nothing now, more later), done (all past),
+    clear (no timed meetings today).
+    """
+    events = sorted(events, key=lambda e: (e.start, e.end))
+    ongoing = [e for e in events if e.start <= now < e.end]
+    upcoming = [e for e in events if e.start > now]
+    cur = max(ongoing, key=lambda e: e.start) if ongoing else None
+    if not events:
+        state = "clear"
+    elif cur:
+        state = "in_meeting"
+    elif upcoming:
+        state = "free"
+    else:
+        state = "done"
+    return {
+        "state": state,
+        "now": _entry(cur) if cur else None,
+        "next": _entry(upcoming[0]) if upcoming else None,
+        "later": [_entry(e) for e in upcoming[1:]],
+        "events_today": len(events),
+        "remaining": len(upcoming) + (1 if cur else 0),
+    }
+
+
 def signature(board: Board) -> tuple:
     return (board.weekday, board.date, board.weather, board.weather_icon, board.now_label,
             board.now and (board.now.title, board.now.when),

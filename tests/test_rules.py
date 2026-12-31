@@ -126,3 +126,20 @@ def test_done_for_the_day():
     assert b.next is None and b.later == []
     res = R.render(_solid("#808080"), ["#808080", "#707070", "#909090"], b)
     assert res.image.size == (3840, 2160)
+
+
+def test_agenda_states():
+    agenda, Event = Sch.agenda, Sch.Event
+    d = datetime(2026, 12, 31, 0, 0)
+    ev = [Event("Barber", d.replace(hour=9), d.replace(hour=9, minute=30)),
+          Event("Hike", d.replace(hour=13), d.replace(hour=15)),
+          Event("Call", d.replace(hour=16), d.replace(hour=16, minute=30))]
+    a = agenda(ev, d.replace(hour=8))
+    assert a["state"] == "free" and a["now"] is None
+    assert a["next"]["title"] == "Barber" and a["next"]["when"] == "9:00 to 9:30"
+    assert [x["title"] for x in a["later"]] == ["Hike", "Call"] and a["remaining"] == 3
+    a = agenda(ev, d.replace(hour=9, minute=10))
+    assert a["state"] == "in_meeting" and a["now"]["title"] == "Barber" and a["next"]["title"] == "Hike"
+    a = agenda(ev, d.replace(hour=17))
+    assert a["state"] == "done" and a["next"] is None and a["later"] == []
+    assert agenda([], d)["state"] == "clear"

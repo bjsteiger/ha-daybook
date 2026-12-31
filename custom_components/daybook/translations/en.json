@@ -89,6 +89,15 @@
           "error": "Error",
           "waiting_for_painting": "Waiting for the new painting"
         }
+      },
+      "agenda": {
+        "name": "Agenda",
+        "state": {
+          "in_meeting": "In a meeting",
+          "free": "Free",
+          "done": "Nothing else today",
+          "clear": "No meetings today"
+        }
       }
     },
     "image": {
@@ -100,6 +109,12 @@
       "refresh": {
         "name": "Redraw now"
       }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh",
+      "description": "Re-read the calendars now and update the agenda and the Frame."
     }
   }
 }

@@ -17,5 +17,4 @@ class DaybookRefresh(DaybookEntity, ButtonEntity):
         super().__init__(engine, "refresh")
 
     async def async_press(self) -> None:
-        await self.engine.async_refresh_data()
-        await self.engine.async_update(force=True)
+        await self.engine.async_refresh()
