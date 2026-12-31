@@ -94,7 +94,23 @@ def _entry(e: Event) -> dict:
             "time": _hm(e.start), "when": _span(e), "location": e.location}
 
 
-def agenda(events: list[Event], now: datetime) -> dict:
+def _day_label(day: datetime, now: datetime) -> str:
+    if day.date() == (now + timedelta(days=1)).date():
+        return "Tomorrow"
+    return f"{day.strftime('%A')}, {day.strftime('%B')} {day.day}"
+
+
+def next_day(ahead: list[Event], now: datetime) -> dict | None:
+    """The first day after today that has timed meetings, with all of that day's meetings."""
+    later = sorted([e for e in ahead if e.start.date() > now.date()], key=lambda e: (e.start, e.end))
+    if not later:
+        return None
+    d = later[0].start.date()
+    day = [e for e in later if e.start.date() == d]
+    return {"date": d.isoformat(), "label": _day_label(day[0].start, now), "events": [_entry(e) for e in day]}
+
+
+def agenda(events: list[Event], now: datetime, ahead: list[Event] | None = None) -> dict:
     """Today's agenda as plain data, by the same rules as the board.
 
     state: in_meeting (something is on now), free (nothing now, more later), done (all past),
@@ -119,6 +135,7 @@ def agenda(events: list[Event], now: datetime) -> dict:
         "later": [_entry(e) for e in upcoming[1:]],
         "events_today": len(events),
         "remaining": len(upcoming) + (1 if cur else 0),
+        "next_day": next_day(ahead or [], now),
     }
 
 

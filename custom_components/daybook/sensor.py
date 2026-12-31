@@ -45,7 +45,7 @@ class DaybookAgenda(DaybookEntity, SensorEntity):
         super().__init__(engine, "agenda")
 
     def _data(self) -> dict:
-        return agenda(self.engine.events, dt_util.now())
+        return agenda(self.engine.events, dt_util.now(), self.engine.ahead)
 
     @property
     def native_value(self) -> str:

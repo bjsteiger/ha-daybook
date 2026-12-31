@@ -19,7 +19,7 @@ from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.util import dt as dt_util
 
 from . import render as R
-from .const import CONF_CALENDARS, CONF_TV, CONF_WEATHER, DEFAULTS, DOMAIN, EVENTS_REFRESH_MINUTES, IMAGE_NAME
+from .const import CONF_CALENDARS, CONF_TV, CONF_WEATHER, DEFAULTS, DOMAIN, EVENTS_REFRESH_MINUTES, IMAGE_NAME, LOOKAHEAD_DAYS
 from .discovery import find_art_switch, find_daily_change_time, find_frame_of_mind, find_tv, find_weather
 from .schedule import Event, board_for, signature, window
 
@@ -58,6 +58,7 @@ class DaybookEngine:
         self.preview: bytes | None = None
         self.preview_updated: datetime | None = None
         self._events: list[Event] = []
+        self._ahead: list[Event] = []      # timed meetings after today, for the agenda's next day
         self._weather: str | None = None
         self._weather_icon: str | None = None
         self._sig: tuple | None = None
@@ -102,6 +103,10 @@ class DaybookEngine:
     @property
     def events(self) -> list[Event]:
         return list(self._events)
+
+    @property
+    def ahead(self) -> list[Event]:
+        return list(self._ahead)
 
     @property
     def calendars(self) -> list[str]:
@@ -173,11 +178,13 @@ class DaybookEngine:
         now = dt_util.now()
         start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         end = start + timedelta(days=1)
+        far = start + timedelta(days=1 + LOOKAHEAD_DAYS)
         events: list[Event] = []
+        ahead: list[Event] = []
         try:
             resp = await self.hass.services.async_call(
                 "calendar", "get_events",
-                {"start_date_time": start.isoformat(), "end_date_time": end.isoformat()},
+                {"start_date_time": start.isoformat(), "end_date_time": far.isoformat()},
                 target={"entity_id": self.opts[CONF_CALENDARS]}, blocking=True, return_response=True)
             seen = set()
             for cal in (resp or {}).values():
@@ -190,11 +197,13 @@ class DaybookEngine:
                     if key in seen:
                         continue
                     seen.add(key)
-                    events.append(Event(ev.get("summary") or "Busy", sd, ed, (ev.get("location") or "").strip()))
+                    item = Event(ev.get("summary") or "Busy", sd, ed, (ev.get("location") or "").strip())
+                    (events if sd < end else ahead).append(item)
         except Exception as err:  # keep the last good copy
             _LOGGER.warning("Daybook could not read calendars: %s", err)
             return
         self._events = events
+        self._ahead = ahead
         self._weather = await self._read_weather()
         self._weather_icon = self._icon_for()
 

@@ -143,3 +143,21 @@ def test_agenda_states():
     a = agenda(ev, d.replace(hour=17))
     assert a["state"] == "done" and a["next"] is None and a["later"] == []
     assert agenda([], d)["state"] == "clear"
+
+
+def test_agenda_next_day():
+    agenda, Event = Sch.agenda, Sch.Event
+    fri = datetime(2027, 1, 8, 0, 0)  # a Friday
+    today = [Event("Wrap up", fri.replace(hour=15), fri.replace(hour=16))]
+    mon = fri + timedelta(days=3)
+    ahead = [Event("Standup", mon.replace(hour=9), mon.replace(hour=9, minute=15)),
+             Event("Review", mon.replace(hour=11), mon.replace(hour=12)),
+             Event("Later week", mon.replace(day=13, hour=10), mon.replace(day=13, hour=11))]
+    a = agenda(today, fri.replace(hour=17), ahead)
+    assert a["state"] == "done"
+    assert a["next_day"]["label"] == "Monday, January 11" and a["next_day"]["date"] == "2027-01-11"
+    assert [x["title"] for x in a["next_day"]["events"]] == ["Standup", "Review"]
+    thu = fri - timedelta(days=1)
+    b = agenda([], thu.replace(hour=18), [Event("Wrap up", fri.replace(hour=15), fri.replace(hour=16))])
+    assert b["state"] == "clear" and b["next_day"]["label"] == "Tomorrow"
+    assert agenda([], fri, [])["next_day"] is None
