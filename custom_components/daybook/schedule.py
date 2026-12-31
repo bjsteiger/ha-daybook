@@ -15,6 +15,7 @@ class Event:
     title: str
     start: datetime
     end: datetime
+    location: str = ""
 
 
 @dataclass
@@ -90,7 +91,7 @@ def board_for(events: list[Event], now: datetime, weather: str | None, icon: str
 
 def _entry(e: Event) -> dict:
     return {"title": e.title, "start": e.start.isoformat(), "end": e.end.isoformat(),
-            "time": _hm(e.start), "when": _span(e)}
+            "time": _hm(e.start), "when": _span(e), "location": e.location}
 
 
 def agenda(events: list[Event], now: datetime) -> dict:

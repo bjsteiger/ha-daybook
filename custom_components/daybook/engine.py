@@ -190,7 +190,7 @@ class DaybookEngine:
                     if key in seen:
                         continue
                     seen.add(key)
-                    events.append(Event(ev.get("summary") or "Busy", sd, ed))
+                    events.append(Event(ev.get("summary") or "Busy", sd, ed, (ev.get("location") or "").strip()))
         except Exception as err:  # keep the last good copy
             _LOGGER.warning("Daybook could not read calendars: %s", err)
             return
